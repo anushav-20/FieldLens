@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: fieldlens
+      POSTGRES_PASSWORD: postgres
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      retries: 20
+
+  migrate:
+    build: ./backend
+    command: sh -c "python -m app.migrate && python -m app.seed"
+    environment: &env
+      ADMIN_DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/fieldlens
+      DATABASE_URL: postgresql+psycopg://fieldlens_app:fieldlens_app@db:5432/fieldlens
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me}
+      CORS_ORIGINS: http://localhost:8080,http://localhost:5173
+      LOG_FORMAT: json
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: ./backend
+    environment: *env
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
