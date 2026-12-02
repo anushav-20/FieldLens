@@ -35,7 +35,12 @@ Two ways to run it:
 - [Scripts](#scripts)
 - [Testing](#testing)
 - [Project structure](#project-structure)
+- [Security](#security)
+- [Deployment](#deployment)
+- [Configuration](#configuration)
+- [Extending the project](#extending-the-project)
 - [Future improvements](#future-improvements)
+- [Further documentation](#further-documentation)
 
 ---
 
@@ -388,6 +393,51 @@ fieldlens/
 
 ---
 
+## Security
+
+The API is built so that data access is enforced by the database as well as by the application code:
+
+- **Row-Level Security.** `backend/db/schema.sql` enables PostgreSQL Row-Level Security, and the API connects as a non-owner role (`APP_DB_ROLE`) so the policies apply. Migrations and seeding use a separate owner connection.
+- **Passwords** are hashed with **bcrypt**.
+- **Tokens** are signed JWTs (HS256) that expire after `JWT_EXPIRE_MINUTES` (default 12 hours); invalid or expired tokens get a 401.
+- **Role checks** are applied per route (`require_role`) on top of the row-level policies.
+- **CORS** is an allow-list from `CORS_ORIGINS`, not a wildcard.
+- **Headers:** the API sends `X-Content-Type-Options: nosniff`; the web container's nginx sends `X-Content-Type-Options`, `X-Frame-Options: DENY` and `Referrer-Policy: strict-origin-when-cross-origin`.
+- **Secrets** come from the environment. The built-in default `JWT_SECRET` (`change-me-in-production`) is only for local use and **must be replaced**; the deploy workflow reads it from Google Secret Manager.
+- **Not implemented:** login rate limiting or account lockout.
+
+## Deployment
+
+`docker-compose.yml` starts the whole stack: PostgreSQL 16, a one-shot `migrate` service (migrations and seed data), the API on port 8000 and the web app (nginx) on port 8080.
+
+```bash
+docker compose up --build
+# Web → http://localhost:8080   API → http://localhost:8000/docs
+```
+
+**CI** (`.github/workflows/ci.yml`) runs the backend tests, builds the frontend and runs the Playwright end-to-end tests against the running stack.
+
+**Cloud Run:** `.github/workflows/deploy.yml` builds the images and deploys the API and web app to Google Cloud Run. It is a manual workflow (`workflow_dispatch`) that needs these repository secrets: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, and Secret Manager entries `fieldlens-database-url` and `fieldlens-jwt-secret`.
+
+## Configuration
+
+Settings are read from environment variables in `backend/app/core/config.py` (see `.env.example`).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL`, `ADMIN_DATABASE_URL` | local PostgreSQL | Runtime (non-owner) and migration (owner) connections |
+| `APP_DB_ROLE` / `APP_DB_PASSWORD` | `fieldlens_app` | Role the API connects as, so Row-Level Security applies |
+| `JWT_SECRET` | `change-me-in-production` | Signing key for access tokens. **Must be replaced** |
+| `JWT_EXPIRE_MINUTES` | `720` | Token lifetime (12 hours) |
+| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed origins |
+| `LOG_FORMAT` | `text` | Log output format |
+
+## Extending the project
+
+- **New API area:** add a router module under `backend/app/routers/` and include it in `backend/app/main.py`.
+- **New table:** add it to `backend/db/schema.sql` together with its Row-Level Security policy, then cover it in `backend/tests/`.
+- **New screen:** add a feature under `frontend/src/` and a Playwright test under `frontend/e2e/`.
+
 ## Future improvements
 
 1. **Web Push notifications** for policy updates and favorites' votes (the preferences already exist).
@@ -397,3 +447,9 @@ fieldlens/
 5. **Real legislative data** with real source links, refreshed on a schedule.
 6. **Native share sheet** and calendar export for meetings with a legislator.
 7. **OpenTelemetry tracing** and Cloud Monitoring dashboards for sync latency and failure rates.
+
+## Further documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): layers, data flow and how the pieces fit together
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): workflow, conventions and the pull request checklist
+- [`CHANGELOG.md`](CHANGELOG.md)
